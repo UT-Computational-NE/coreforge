@@ -1,5 +1,5 @@
+from math import isclose, isfinite
 from typing import TypedDict
-from math import isclose
 
 import openmc
 
@@ -17,14 +17,16 @@ class Salt(Material):
     ----------
     density : float
         Density of the salt (g/cm3)
-    composition : Composition
+    composition : Salt.Composition, optional
         Formula-unit mole fractions of LiF, BeF2, ZrF4 and UF4, summing to one.
+        Defaults to 64.88, 29.27, 5.06 and 0.79 mol%, respectively.
     uranium_enrichment : float or U.Enrichment, optional
         Use the MSRE benchmark isotope percentages when omitted. A scalar
         specifies U-235 wt% for the VERAIn equations in Ref. [2]_. A mapping
         supplies the individual isotope weight percentages directly.
     lithium_enrichment : float
-        Li-7 enrichment of the lithium in the salt (wt%)
+        Li-7 enrichment in wt%. Defaults to 99.995. At 0 or 100 wt%,
+        only the lithium isotope with nonzero abundance is included.
     name : str
         The name for the material
     temperature : float
@@ -81,29 +83,40 @@ class Salt(Material):
 
     def __init__(self,
                  density:            float = 2.3275,
-                 composition:        Composition = {"LiF": 0.6488, "BeF2": 0.2927, "ZrF4": 0.0506, "UF4": 0.0079},
+                 composition:        Composition | None = None,
                  uranium_enrichment: float | U.Enrichment | None = None,
                  lithium_enrichment: float = 99.995,
                  name:               str = 'Salt',
                  temperature:        float = 900.):
 
-        assert density > 0., f"density = {density}"
-        assert all(values >= 0. for values in composition.values()), \
-            f"composition = {composition}"
-        assert isclose(sum(values for values in composition.values()), 1.0), \
-            f"composition = {composition}"
-        assert 0. <= lithium_enrichment <= 100., f"lithium_enrichment = {lithium_enrichment}"
         assert temperature >= 0., f"temperature = {temperature}"
+        if density <= 0.0 or not isfinite(density):
+            raise ValueError("Fuel salt density must be positive.")
+        if not 0.0 <= lithium_enrichment <= 100.0:
+            raise ValueError("Li-7 enrichment must be between 0 and 100 wt%.")
+
+        compounds = ('LiF', 'BeF2', 'ZrF4', 'UF4')
+        if composition is None:
+            composition = {'LiF': 0.6488, 'BeF2': 0.2927, 'ZrF4': 0.0506, 'UF4': 0.0079}
+        if (set(composition) != set(compounds)
+                or any(x < 0 for x in composition.values())
+                or not isclose(sum(composition.values()), 1.0)):
+            raise ValueError("Supply nonnegative LiF, BeF2, ZrF4 and UF4 mole fractions summing to one.")
 
         if uranium_enrichment is None:
             uranium_enrichment = self.default_uranium_enrichment()
 
-        self._composition        = composition
+        self._composition        = composition.copy()
         self._uranium            = U(enrichment=uranium_enrichment, temperature=temperature)
         self._lithium_enrichment = lithium_enrichment
 
-        lif  = openmc.Material()
+        lif = openmc.Material()
         lif.add_elements_from_formula('LiF', enrichment=self.lithium_enrichment, enrichment_target='Li7', enrichment_type='wo')
+        # OpenMC retains the zero-abundance isotope for pure Li-6 or Li-7.
+        if self.lithium_enrichment == 0.0:
+            lif.remove_nuclide('Li7')
+        elif self.lithium_enrichment == 100.0:
+            lif.remove_nuclide('Li6')
 
         bef2 = openmc.Material()
         bef2.add_elements_from_formula('BeF2')
@@ -115,14 +128,11 @@ class Salt(Material):
         f.add_element('F', 1.)
         uf4  = openmc.Material.mix_materials([self.uranium.openmc_material, f], [0.2, 0.8], 'ao')
 
-        compounds              = ["LiF", "BeF2", "ZrF4", "UF4"]
-        atoms_per_formula_unit = [2, 3, 5, 5]
-        mole_fractions         = [self.composition[i] if i in self.composition else 0.0 for i in compounds]
-
         # OpenMC mixes compound materials by their constituent atom fractions, so
         # convert the requested formula-unit mole fractions before mixing.
-        atom_fractions         = [fraction * num_atoms
-                                  for fraction, num_atoms in zip(mole_fractions, atoms_per_formula_unit)]
+        atoms_per_formula_unit = [2, 3, 5, 5]
+        atom_fractions         = [self.composition[compound] * num_atoms
+                                  for compound, num_atoms in zip(compounds, atoms_per_formula_unit)]
         total_atom_fraction    = sum(atom_fractions)
         atom_fractions         = [fraction / total_atom_fraction for fraction in atom_fractions]
 
