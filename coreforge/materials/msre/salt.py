@@ -1,32 +1,32 @@
+from math import isclose, isfinite
 from typing import TypedDict
-from math import isclose
 
 import openmc
 
 from coreforge.materials.material import Material
+from coreforge.materials.u import U
+
 
 class Salt(Material):
-    """ Factory for creating materials based on the MSRE fuel salt
+    """Factory for creating materials based on the MSRE fuel salt.
 
-    Salt composition will default to what is specified in Ref 1:
-        - Density (Table 4.4)
-        - Composition (Section 3.2)
-        - U-235 Enrichment (Table 3.3)
-        - Li-7 Enrichment (Section 3.2)
-    Isotopic concentration of Uranium based on enrichment is calculated
-    using what is specified in Ref 2 in Section 3.3
+    The default density, salt composition and uranium isotope percentages
+    are from Ref. [1]_ Table 4.4, Section 3.2 and Table 3.3, respectively.
 
     Parameters
     ----------
     density : float
         Density of the salt (g/cm3)
-    composition : Composition
-        Composition of the salt (mol%)
-        Acceptable Keys: 'LiF', 'BeF2', 'ZrF4', 'UF4'
-    uranium_enrichment : float
-        U-235 enrichment of the uranium in the salt (wt%)
+    composition : Salt.Composition, optional
+        Formula-unit mole fractions of LiF, BeF2, ZrF4 and UF4, summing to one.
+        Defaults to 64.88, 29.27, 5.06 and 0.79 mol%, respectively.
+    uranium_enrichment : float or U.Enrichment, optional
+        Use the MSRE benchmark isotope percentages when omitted. A scalar
+        specifies U-235 wt% for the VERAIn equations in Ref. [2]_. A mapping
+        supplies the individual isotope weight percentages directly.
     lithium_enrichment : float
-        Li-7 enrichment of the lithium in the salt (wt%)
+        Li-7 enrichment in wt%. Defaults to 99.995. At 0 or 100 wt%,
+        only the lithium isotope with nonzero abundance is included.
     name : str
         The name for the material
     temperature : float
@@ -35,8 +35,9 @@ class Salt(Material):
     Attributes
     ----------
     composition : Composition
-        Composition of the salt (mol%)
-        Acceptable Keys: 'LiF', 'BeF2', 'ZrF4', 'UF4'
+        Formula-unit mole fractions of the salt compounds.
+    uranium : U
+        Uranium used in UF4. Its enrichment gives the full isotope composition.
     uranium_enrichment : float
         U-235 enrichment of the uranium in the salt (wt%)
     lithium_enrichment : float
@@ -44,10 +45,10 @@ class Salt(Material):
 
     References
     ----------
-    1. Fratoni M., et. al., "Molten Salt Reactor Experiment Benchmark Evaluation (Project 16-10240)",
-       United States, (2020) https://www.osti.gov/servlets/purl/1617123
-    2. Palmtag, S., "VERAIn User's Manual", ORNL/SPR-2022-2509, VERA: Virtual Environment for Reactor
-       Applications, (2022) https://info.ornl.gov/sites/publications/Files/Pub179530.pdf
+    .. [1] M. Fratoni et al., "Molten Salt Reactor Experiment Benchmark Evaluation (Project 16-10240)",
+           2020. https://www.osti.gov/servlets/purl/1617123
+    .. [2] S. Palmtag, "VERAIn User's Manual", ORNL/SPR-2022-2509, Section 3.3,
+           2022. https://info.ornl.gov/sites/publications/Files/Pub179530.pdf
     """
 
     class Composition(TypedDict):
@@ -58,13 +59,22 @@ class Salt(Material):
         ZrF4: float
         UF4:  float
 
+    @staticmethod
+    def default_uranium_enrichment() -> U.Enrichment:
+        """Return the MSRE uranium isotope weight percentages from Ref. [1]_ Table 3.3."""
+        return {'U234': 0.320, 'U235': 31.355, 'U236': 0.132, 'U238': 68.193}
+
     @property
     def composition(self) -> Composition:
         return self._composition
 
     @property
+    def uranium(self) -> U:
+        return self._uranium
+
+    @property
     def uranium_enrichment(self) -> float:
-        return self._uranium_enrichment
+        return self.uranium.enrichment.get('U235', 0.0)
 
     @property
     def lithium_enrichment(self) -> float:
@@ -73,27 +83,40 @@ class Salt(Material):
 
     def __init__(self,
                  density:            float = 2.3275,
-                 composition:        Composition = {"LiF": 0.6488, "BeF2": 0.2927, "ZrF4": 0.0506, "UF4": 0.0079},
-                 uranium_enrichment: float = 31.355,
+                 composition:        Composition | None = None,
+                 uranium_enrichment: float | U.Enrichment | None = None,
                  lithium_enrichment: float = 99.995,
                  name:               str = 'Salt',
                  temperature:        float = 900.):
 
-        assert density > 0., f"density = {density}"
-        assert all(values >= 0. for values in composition.values()), \
-            f"composition = {composition}"
-        assert isclose(sum(values for values in composition.values()), 1.0), \
-            f"composition = {composition}"
-        assert 0. <= uranium_enrichment  <= 100., f"uranium_enrichment = {uranium_enrichment}"
-        assert 0. <= lithium_enrichment <= 100., f"lithium_enrichment = {lithium_enrichment}"
         assert temperature >= 0., f"temperature = {temperature}"
+        if density <= 0.0 or not isfinite(density):
+            raise ValueError("Fuel salt density must be positive.")
+        if not 0.0 <= lithium_enrichment <= 100.0:
+            raise ValueError("Li-7 enrichment must be between 0 and 100 wt%.")
 
-        self._composition        = composition
-        self._uranium_enrichment = uranium_enrichment
+        compounds = ('LiF', 'BeF2', 'ZrF4', 'UF4')
+        if composition is None:
+            composition = {'LiF': 0.6488, 'BeF2': 0.2927, 'ZrF4': 0.0506, 'UF4': 0.0079}
+        if (set(composition) != set(compounds)
+                or any(x < 0 for x in composition.values())
+                or not isclose(sum(composition.values()), 1.0)):
+            raise ValueError("Supply nonnegative LiF, BeF2, ZrF4 and UF4 mole fractions summing to one.")
+
+        if uranium_enrichment is None:
+            uranium_enrichment = self.default_uranium_enrichment()
+
+        self._composition        = composition.copy()
+        self._uranium            = U(enrichment=uranium_enrichment, temperature=temperature)
         self._lithium_enrichment = lithium_enrichment
 
-        lif  = openmc.Material()
+        lif = openmc.Material()
         lif.add_elements_from_formula('LiF', enrichment=self.lithium_enrichment, enrichment_target='Li7', enrichment_type='wo')
+        # OpenMC retains the zero-abundance isotope for pure Li-6 or Li-7.
+        if self.lithium_enrichment == 0.0:
+            lif.remove_nuclide('Li7')
+        elif self.lithium_enrichment == 100.0:
+            lif.remove_nuclide('Li6')
 
         bef2 = openmc.Material()
         bef2.add_elements_from_formula('BeF2')
@@ -101,36 +124,15 @@ class Salt(Material):
         zrf4 = openmc.Material()
         zrf4.add_elements_from_formula('ZrF4')
 
-        u234 = openmc.Material()
-        u234.add_nuclide('U234', 1.)
-
-        u235 = openmc.Material()
-        u235.add_nuclide('U235', 1.)
-
-        u236 = openmc.Material()
-        u236.add_nuclide('U236', 1.)
-
-        u238 = openmc.Material()
-        u238.add_nuclide('U238', 1.)
-
-        w_235 = self.uranium_enrichment / 100.
-        w_234 = 0.0089 * w_235
-        w_236 = 0.0046 * w_235
-        w_238 = 1. - w_234 - w_235 - w_236
-
-        u    = openmc.Material.mix_materials([u234, u235, u236, u238], [w_234, w_235, w_236, w_238], 'wo')
         f    = openmc.Material()
         f.add_element('F', 1.)
-        uf4  = openmc.Material.mix_materials([u,f], [0.2, 0.8], 'ao')
-
-        compounds              = ["LiF", "BeF2", "ZrF4", "UF4"]
-        atoms_per_formula_unit = [2, 3, 5, 5]
-        mole_fractions         = [self.composition[i] if i in self.composition else 0.0 for i in compounds]
+        uf4  = openmc.Material.mix_materials([self.uranium.openmc_material, f], [0.2, 0.8], 'ao')
 
         # OpenMC mixes compound materials by their constituent atom fractions, so
         # convert the requested formula-unit mole fractions before mixing.
-        atom_fractions         = [fraction * num_atoms
-                                  for fraction, num_atoms in zip(mole_fractions, atoms_per_formula_unit)]
+        atoms_per_formula_unit = [2, 3, 5, 5]
+        atom_fractions         = [self.composition[compound] * num_atoms
+                                  for compound, num_atoms in zip(compounds, atoms_per_formula_unit)]
         total_atom_fraction    = sum(atom_fractions)
         atom_fractions         = [fraction / total_atom_fraction for fraction in atom_fractions]
 

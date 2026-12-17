@@ -3,9 +3,11 @@ import openmc
 from coreforge.materials.material import Material, ROOM_TEMPERATURE
 
 class Inconel(Material):
-    """ Factory for creating Inconel materials
+    """Factory for creating Inconel Alloy 718.
 
-    All data retrieved from Ref. 1 from the Inconel Alloy 718 entry
+    The elemental composition is given in weight percent, with nickel
+    accounting for the balance. See Ref. [1]_ for the alloy data and
+    Ref. [2]_ Table 3 for the weight-percent specification.
 
     Parameters
     ----------
@@ -18,7 +20,10 @@ class Inconel(Material):
 
     References
     ----------
-    1. MatWeb: Material Property Data accessed June 4, 2024, https://www.matweb.com/
+    .. [1] MatWeb, "Special Metals INCONEL Alloy 718", accessed June 4, 2024.
+           https://www.matweb.com/search/DataSheet.aspx?MatGUID=94950a2d209040a09b89952d45086134
+    .. [2] "Composition of Alloy 718 Plate", Table 3.
+           https://ntrs.nasa.gov/api/citations/19900017039/downloads/19900017039.pdf#page=62
     """
 
     def __init__(self,
@@ -42,7 +47,7 @@ class Inconel(Material):
                        'S':  0.015,
                       'Ti':  1.150}
         openmc_material = openmc.Material()
-        openmc_material.add_components(components, percent_type='ao')
+        openmc_material.add_components(components, percent_type='wo')
         openmc_material.set_density('g/cm3', density)
         openmc_material.temperature = temperature
         openmc_material.name = name

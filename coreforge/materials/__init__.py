@@ -8,6 +8,7 @@ from .water import Water
 from .helium import Helium
 from .inor8 import INOR8
 from .b4c import B4C
+from .u import U
 from .uzrh import UZrH
 from .zr import Zr
 from .mo import Mo
@@ -27,6 +28,7 @@ __all__ = [
     "Helium",
     "INOR8",
     "B4C",
+    "U",
     "UZrH",
     "Zr",
     "Mo",
