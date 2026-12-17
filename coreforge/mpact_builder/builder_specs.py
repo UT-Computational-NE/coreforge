@@ -20,6 +20,7 @@ DEFAULT_MPACT_MATERIAL_SPECS: Dict[type[Material], mpactpy.Material.MPACTSpecs] 
     materials.SS304: mpactpy.Material.MPACTSpecs({}, False, False, True, False),
     materials.SS316H: mpactpy.Material.MPACTSpecs({}, False, False, True, False),
     materials.Water: mpactpy.Material.MPACTSpecs({'H': "H1"}, True, False, False, False),
+    materials.U: mpactpy.Material.MPACTSpecs({}, False, True, True, True),
     materials.UZrH: mpactpy.Material.MPACTSpecs({'Zr': "Zr_in_ZrH2", 'H': "H1_in_ZrH"}, False, True, True, True),
     materials.Zr: mpactpy.Material.MPACTSpecs({}, False, False, True, False),
     materials.Mo: mpactpy.Material.MPACTSpecs({'Mo92': "Mo", 'Mo94': "Mo", 'Mo95': "Mo", 'Mo96': "Mo",

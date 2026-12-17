@@ -1,3 +1,4 @@
+import openmc
 import pytest
 from math import isclose
 
@@ -5,7 +6,7 @@ import mpactpy
 
 from coreforge.materials import (
     Material, Graphite, Inconel, Air, SS304, SS316H, Water, Helium, INOR8,
-    B4C, Mo, Cd, Pb, Zr, UZrH, Al6061T6, unique_materials,
+    B4C, Mo, Cd, Pb, Zr, U, UZrH, Al6061T6, unique_materials,
 )
 import coreforge.mpact_builder as mpact_builder
 
@@ -304,6 +305,39 @@ def test_zr(zr):
                                                   mpact_specs                 = mpact_builder.DEFAULT_MPACT_MATERIAL_SPECS[Zr])
 
     assert materials_are_close(material, expected_material)
+
+def test_natural_uranium():
+    uranium = U()
+    natural = openmc.Material()
+    natural.add_element('U', 1.0)
+    natural.set_density('g/cm3', 19.1)
+    assert uranium.number_densities == pytest.approx(natural.get_nuclide_atom_densities())
+    assert sum(uranium.enrichment.values()) == pytest.approx(100.0)
+    assert mpact_builder.build_material(uranium).is_fuel
+
+
+def test_uranium_enrichment():
+    uranium = U(enrichment=5.0)
+    assert uranium.enrichment == pytest.approx({'U234': 0.0445, 'U235': 5.0, 'U236': 0.023, 'U238': 94.9325})
+    for isotope, wt_percent in uranium.enrichment.items():
+        assert uranium.openmc_material.get_mass_density(isotope) == pytest.approx(uranium.density * wt_percent / 100.)
+
+    explicit = {'U235': 5.0, 'U238': 95.0}
+    specified = U(enrichment=explicit)
+    assert set(specified.number_densities) == {'U235', 'U238'}
+    assert specified != uranium
+    explicit['U235'] = 10.0
+    assert specified.enrichment['U235'] == 5.0
+
+
+@pytest.mark.parametrize('enrichment', [
+    -1., 100., float('nan'), {}, {'U235': 5.0}, {'U235': -5., 'U238': 105.},
+    {'U235': 0.05, 'U238': 0.95}, {'Pu239': 100.}, {'U235': float('nan')},
+])
+def test_invalid_uranium_enrichment(enrichment):
+    with pytest.raises(ValueError):
+        U(enrichment=enrichment)
+
 
 def test_uzrh(uzrh):
     material = mpact_builder.build_material(uzrh)
